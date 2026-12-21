@@ -15,7 +15,7 @@ st.set_page_config(
     layout="wide"
 )
 
-new_id = "mfgmmfnbiopvqzbkxjel"
+new_id = "mfgmmfnbiopvqzpkxjel"
 url = f"https://{new_id}.supabase.co"
 key = "sb_publishable_zvSoIkRk615EVQYic9kucA_4Y6pPQZC"
 supabase = create_client(url, key)
