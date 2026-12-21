@@ -17,7 +17,7 @@ st.set_page_config(
 
 new_id = "mfgmmfnbiopvqzpkxjel"
 url = f"https://{new_id}.supabase.co"
-key = "sb_publishable_zvSoIkRk615EVQYic9kucA_4Y6pPQZC"
+key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1mZ21tZm5iaW9wdnF6cGt4amVsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NjQ2MDMsImV4cCI6MjExMzQ0MDYwM30.p9Jy02H5YkF7BsRQbVOVZph29vS0frmfecZdqXuW-48"
 supabase = create_client(url, key)
 
 ROLES = {
