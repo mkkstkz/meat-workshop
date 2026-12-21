@@ -110,7 +110,6 @@ def render_production(supabase, items, batches, user):
         else:
             tot_q = sum(float(x["quantity"]) for x in prod_hist)
             st.metric("📦 Всего произведено за период", f"{tot_q:,.3f} кг/шт")
-
             p_rows = []
             for x in prod_hist:
                 comm = x.get("comment") or ""
@@ -119,7 +118,7 @@ def render_production(supabase, items, batches, user):
                 i_info = x.get("items") or {}
                 row = {
                     "Дата производства": b_info.get("production_date") or x["created_at"][:10],
-                    "Время записи": x["created_at"][11:16],
+                    "Время": x["created_at"][11:16],
                     "Продукция": i_info.get("name", ""),
                     "Категория": i_info.get("category", ""),
                     "Партия": b_info.get("batch_number", "—"),
@@ -131,30 +130,4 @@ def render_production(supabase, items, batches, user):
                     row["Себестоимость (₸)"] = float(x["price_kzt"] or 0)
                     row["Сумма затрат (₸)"] = round(float(x["quantity"]) * float(x["price_kzt"] or 0), 2)
                 p_rows.append(row)
-
             st.dataframe(pd.DataFrame(p_rows), use_container_width=True, hide_index=True)
-
-def render_sales_and_reports(supabase, batches, cps, user, mode="sales"):
-    if mode == "sales":
-        sm = st.radio("Категория:", ["🌭 Готовая продукция", "🥩 Сырьё"], horizontal=True)
-        tt = "finished" if sm.startswith("🌭") else "raw"
-        sb_list = [b for b in batches if (b.get("items") or {}).get("type") == tt]
-        custs = [c for c in cps if c["type"] in ("customer", "store")]
-        if not sb_list:
-            st.info("На складе нет остатков для отгрузки.")
-        else:
-            with st.form("sale_f", clear_on_submit=True):
-                cmap = {"-- Розничный покупатель --": None}
-                for c in custs:
-                    cmap[f"{c['name']} ({'Точка' if c['type']=='store' else 'Клиент'})"] = c["id"]
-                sc = st.selectbox("Покупатель / Точка", list(cmap.keys()))
-                fbmap = {f"{b['items']['name']} | {b['batch_number']} | Ост: {b['current_quantity']} {b['items']['unit']}": b for b in sb_list}
-                sfb = st.selectbox("Партия *", list(fbmap.keys()))
-                c1, c2 = st.columns(2)
-                sq = c1.number_input("Количество *", min_value=0.001, step=1.0, format="%.3f")
-                sp = c2.number_input("Цена (₸) *", min_value=0.01, step=100.0, format="%.2f")
-                scm = st.text_input("Комментарий")
-                if st.form_submit_button("💰 Провести отгрузку", type="primary"):
-                    bo = fbmap[sfb]
-                    cq = float(bo["current_quantity"])
-                    if sq > cq + 0.0001:
