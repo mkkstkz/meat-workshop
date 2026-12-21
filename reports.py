@@ -88,6 +88,58 @@ def render_sales(supabase, batches, cps, user):
 
             st.dataframe(pd.DataFrame(s_rows), use_container_width=True, hide_index=True)
 
+def render_expenses(supabase, user):
+    st.subheader("💸 Журнал дополнительных расходов цеха")
+    c_form, c_list = st.columns([1, 1.5])
+
+    with c_form:
+        st.markdown("#### Записать расход")
+        with st.form("exp_form", clear_on_submit=True):
+            e_date = st.date_input("Дата расхода", value=datetime.now().date())
+            e_cat = st.selectbox("Статья расхода *", [
+                "Коммунальные услуги (свет, вода, газ)",
+                "Моющие и дезсредства",
+                "Упаковка и расходные материалы",
+                "Зарплата и авансы",
+                "Аренда помещения",
+                "Доставка / ГСМ / Транспорт",
+                "Ремонт и обслуживание оборудования",
+                "Налоги и прочие расходы"
+            ])
+            e_sum = st.number_input("Сумма (₸) *", min_value=1.0, step=500.0, format="%.2f")
+            e_comm = st.text_input("Комментарий / Назначение *", placeholder="Например: Оплата за свет или моющее 5л")
+
+            if st.form_submit_button("💾 Сохранить расход", type="primary", use_container_width=True):
+                supabase.table("expenses").insert({
+                    "expense_date": str(e_date),
+                    "category": e_cat,
+                    "amount_kzt": e_sum,
+                    "comment": e_comm.strip(),
+                    "created_by": user["full_name"]
+                }).execute()
+                st.success(f"Расход на сумму {e_sum:,.2f} ₸ записан!")
+                st.rerun()
+
+    with c_list:
+        st.markdown("#### История расходов за период")
+        d1, d2 = st.columns(2)
+        ef = d1.date_input("С даты:", value=datetime.now().date() - timedelta(days=30), key="exp_f")
+        et = d2.date_input("По дату:", value=datetime.now().date(), key="exp_t")
+
+        exps = supabase.table("expenses").select("*").gte("expense_date", str(ef)).lte("expense_date", str(et)).order("expense_date", desc=True).execute().data or []
+        if not exps:
+            st.info("За выбранный период дополнительных расходов не записано.")
+        else:
+            tot_e = sum(float(x["amount_kzt"]) for x in exps)
+            st.metric("📉 Итого доп. расходов за период", f"{tot_e:,.2f} ₸")
+            st.dataframe(pd.DataFrame([{
+                "Дата": x["expense_date"],
+                "Статья расхода": x["category"],
+                "Сумма (₸)": float(x["amount_kzt"]),
+                "Комментарий": x.get("comment") or "—",
+                "Кто записал": x.get("created_by") or "—"
+            } for x in exps]), use_container_width=True, hide_index=True)
+
 def render_reports(supabase, batches):
     rv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "raw")
     fv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "finished")
@@ -98,19 +150,24 @@ def render_reports(supabase, batches):
     cd1, cd2 = st.columns(2)
     dfd = cd1.date_input("С:", value=datetime.now().date() - timedelta(days=30), key="rep_from")
     dtd = cd2.date_input("По:", value=datetime.now().date(), key="rep_to")
+
     mres = supabase.table("movements").select("*, items(name, unit), batches(cost_price_kzt)").gte("created_at", f"{dfd}T00:00:00").lte("created_at", f"{dtd}T23:59:59").order("created_at", desc=True).execute().data or []
+    exps = supabase.table("expenses").select("amount_kzt").gte("expense_date", str(dfd)).lte("expense_date", str(dtd)).execute().data or []
 
     trev = sum(float(m["quantity"]) * float(m["price_kzt"] or 0) for m in mres if m["movement_type"] == "sale")
     tcogs = sum(float(m["quantity"]) * float((m.get("batches") or {}).get("cost_price_kzt") or 0) for m in mres if m["movement_type"] == "sale")
     two = sum(float(m["quantity"]) * float(m["price_kzt"] or 0) for m in mres if m["movement_type"] == "write_off")
-    profit = trev - tcogs - two
-    rent = (profit / trev * 100) if trev > 0 else 0.0
+    texp = sum(float(e["amount_kzt"]) for e in exps)
 
-    r1, r2, r3, r4 = st.columns(4)
+    net_profit = trev - tcogs - two - texp
+    rent = (net_profit / trev * 100) if trev > 0 else 0.0
+
+    r1, r2, r3, r4, r5 = st.columns(5)
     r1.metric("💵 Выручка", f"{trev:,.2f} ₸")
-    r2.metric("🗑️ Списания / Потери", f"{two:,.2f} ₸")
-    r3.metric("📈 Прибыль", f"{profit:,.2f} ₸")
-    r4.metric("📊 Рентабельность", f"{rent:.1f} %")
+    r2.metric("🗑️ Списания", f"{two:,.2f} ₸")
+    r3.metric("💸 Доп. расходы", f"{texp:,.2f} ₸")
+    r4.metric("📈 Чистая прибыль", f"{net_profit:,.2f} ₸")
+    r5.metric("📊 Рентабельность", f"{rent:.1f} %")
 
     if mres:
         t_names = {"purchase": "➕ Приход", "production_in": "🏭 Выпуск", "production_out": "🥩 В пр-во", "sale": "💰 Продажа", "write_off": "🗑️ Списание", "return": "↩️ Возврат"}
@@ -121,5 +178,3 @@ def render_reports(supabase, batches):
             "Кол-во": float(m["quantity"]),
             "Цена (₸)": float(m["price_kzt"] or 0),
             "Сумма (₸)": round(float(m["quantity"]) * float(m["price_kzt"] or 0), 2),
-            "Комментарий": m.get("comment") or ""
-        } for m in mres]), use_container_width=True, hide_index=True)
