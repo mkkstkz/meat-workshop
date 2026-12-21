@@ -4,7 +4,8 @@ import pandas as pd
 from datetime import datetime, timedelta
 from supabase import create_client
 from catalog import render_catalog, render_users
-from operations import render_production, render_sales_and_reports
+from operations import render_production
+from reports import render_sales, render_reports
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
@@ -203,11 +204,11 @@ if "🏭 Производство" in tm:
 
 if "🚚 Реализация" in tm:
     with tm["🚚 Реализация"]:
-        render_sales_and_reports(supabase, batches, cps, user, mode="sales")
+        render_sales(supabase, batches, cps, user)
 
 if "📊 Отчёты" in tm:
     with tm["📊 Отчёты"]:
-        render_sales_and_reports(supabase, batches, cps, user, mode="reports")
+        render_reports(supabase, batches)
 
 with tm["⚙️ Справочники"]:
     render_catalog(supabase, items, cps)
