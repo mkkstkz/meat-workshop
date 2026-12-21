@@ -14,7 +14,8 @@ st.set_page_config(
     layout="wide"
 )
 
-url = str(st.secrets["SUPABASE_URL"]).strip()
+proj_id = str(st.secrets.get("PROJECT_ID", "xqsbnjkoqzbsvolpugun")).strip()
+url = f"https://{proj_id}.supabase.co"
 key = str(st.secrets["SUPABASE_KEY"]).strip()
 supabase = create_client(url, key)
 
