@@ -15,8 +15,9 @@ st.set_page_config(
     layout="wide"
 )
 
-url = str(st.secrets["SUPABASE_URL"]).strip()
-key = str(st.secrets["SUPABASE_KEY"]).strip()
+new_id = "mfgmmfnbiopvqzbkxjel"
+url = f"https://{new_id}.supabase.co"
+key = "sb_publishable_zvSoIkRk615EVQYic9kucA_4Y6pPQZC"
 supabase = create_client(url, key)
 
 ROLES = {
