@@ -1,9 +1,9 @@
 import os
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
 from supabase import create_client
 from catalog import render_catalog, render_users
+from purchases import render_purchases
 from operations import render_production
 from reports import render_sales, render_reports
 
@@ -159,51 +159,23 @@ with tm["📦 Склад"]:
 
 if "➕ Приход сырья" in tm:
     with tm["➕ Приход сырья"]:
-        p_add, p_hist = st.tabs(["➕ Оформить приход сырья", "📋 Журнал прихода сырья"])
+        render_purchases(supabase, items, cps, user)
 
-        with p_add:
-            st.caption("💡 Если нужного мяса, специй или поставщика нет в списке — добавьте их во вкладке **«⚙️ Справочники»**.")
-            raw_i = [i for i in items if i["type"] == "raw"]
-            sups = [c for c in cps if c["type"] == "supplier"]
+if "🏭 Производство" in tm:
+    with tm["🏭 Производство"]:
+        render_production(supabase, items, batches, user)
 
-            if not raw_i:
-                st.warning("В справочнике пока нет сырья. Перейдите во вкладку «⚙️ Справочники» и нажмите «➕ Добавить в справочник».")
-            else:
-                with st.form("p_f", clear_on_submit=True):
-                    smap = {"-- Без поставщика --": None}
-                    for s in sups:
-                        smap[s["name"]] = s["id"]
-                    ss = st.selectbox("Поставщик (из справочника)", list(smap.keys()))
-                    imap = {f"{i['name']} [{i['category']}] ({i['unit']})": i for i in raw_i}
-                    si = st.selectbox("Сырьё (из справочника) *", list(imap.keys()))
+if "🚚 Реализация" in tm:
+    with tm["🚚 Реализация"]:
+        render_sales(supabase, batches, cps, user)
 
-                    c1, c2, c3 = st.columns(3)
-                    pd_d = c1.date_input("Дата прихода", value=datetime.now().date())
-                    pq = c2.number_input("Количество *", min_value=0.001, step=1.0, format="%.3f")
-                    pp = c3.number_input("Цена за 1 ед. (₸) *", min_value=0.0, step=100.0, format="%.2f")
-                    pb = st.text_input("Номер партии / накладной (пусто = авто по дате)")
+if "📊 Отчёты" in tm:
+    with tm["📊 Отчёты"]:
+        render_reports(supabase, batches)
 
-                    if st.form_submit_button("💾 Оприходовать на склад", type="primary"):
-                        io = imap[si]
-                        exp = pd_d + timedelta(days=int(io.get("shelf_life_days") or 7))
-                        ab = pb.strip() if pb.strip() else f"ПР-{pd_d.strftime('%d.%m.%Y')}"
-                        rb = supabase.table("batches").insert({
-                            "item_id": io["id"], "batch_number": ab, "initial_quantity": pq,
-                            "current_quantity": pq, "cost_price_kzt": pp,
-                            "production_date": str(pd_d), "expiry_date": str(exp)
-                        }).execute()
-                        if rb.data:
-                            supabase.table("movements").insert({
-                                "movement_type": "purchase", "item_id": io["id"],
-                                "batch_id": rb.data[0]["id"], "counterparty_id": smap[ss],
-                                "quantity": pq, "price_kzt": pp, "comment": f"[{user['full_name']}] Приход {ab}"
-                            }).execute()
-                            st.success(f"Приход {io['name']} ({pq} {io['unit']}) сохранён!")
+with tm["⚙️ Справочники"]:
+    render_catalog(supabase, items, cps)
 
-        with p_hist:
-            st.subheader("Полный журнал прихода сырья")
-            cd1, cd2 = st.columns(2)
-            pr_from = cd1.date_input("С даты:", value=datetime.now().date() - timedelta(days=30), key="pr_from")
-            pr_to = cd2.date_input("По дату:", value=datetime.now().date(), key="pr_to")
-
-            purch_data = supabase.table("movements").select(
+if "👥 Пользователи" in tm:
+    with tm["👥 Пользователи"]:
+        render_users(supabase, ROLES)
