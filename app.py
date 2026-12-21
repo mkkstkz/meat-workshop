@@ -5,7 +5,7 @@ from supabase import create_client
 from catalog import render_catalog, render_users
 from purchases import render_purchases
 from operations import render_production
-from reports import render_sales, render_reports
+from reports import render_sales, render_expenses, render_reports
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
@@ -15,8 +15,7 @@ st.set_page_config(
     layout="wide"
 )
 
-proj_id = str(st.secrets.get("PROJECT_ID", "xqsbnjkoqzbsvolpugun")).strip()
-url = f"https://{proj_id}.supabase.co"
+url = str(st.secrets["SUPABASE_URL"]).strip()
 key = str(st.secrets["SUPABASE_KEY"]).strip()
 supabase = create_client(url, key)
 
@@ -70,6 +69,7 @@ if role in ("admin", "technologist"):
 if role in ("admin", "accountant", "manager"):
     nav.append("🚚 Реализация")
 if role in ("admin", "accountant"):
+    nav.append("💸 Доп. расходы")
     nav.append("📊 Отчёты")
 nav.append("⚙️ Справочники")
 if role == "admin":
@@ -168,6 +168,10 @@ if "🏭 Производство" in tm:
 if "🚚 Реализация" in tm:
     with tm["🚚 Реализация"]:
         render_sales(supabase, batches, cps, user)
+
+if "💸 Доп. расходы" in tm:
+    with tm["💸 Доп. расходы"]:
+        render_expenses(supabase, user)
 
 if "📊 Отчёты" in tm:
     with tm["📊 Отчёты"]:
