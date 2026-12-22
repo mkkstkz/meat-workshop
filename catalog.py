@@ -3,11 +3,12 @@ import pandas as pd
 
 def render_catalog(supabase, items, cps):
     st.subheader("⚙️ Справочники цеха")
-    tab_add, tab_edit, tab_cp, tab_exp = st.tabs([
-        "➕ Добавить сырьё / продукцию",
-        "✏️ Изменить / Удалить",
-        "🤝 Поставщики и Клиенты",
-        "💸 Статьи расходов"
+    tab_add, tab_edit, tab_cp, tab_exp, tab_emp = st.tabs([
+        "➕ Номенклатура",
+        "✏️ Изменить позицию",
+        "🤝 Поставщики / Клиенты",
+        "💸 Статьи расходов",
+        "🧑‍🔧 Сотрудники цеха"
     ])
 
     with tab_add:
@@ -74,23 +75,21 @@ def render_catalog(supabase, items, cps):
         exp_cats = supabase.table("expense_categories").select("*").order("name").execute().data or []
         el, er = st.columns([1, 1.4])
         with el:
-            st.markdown("#### Добавить новую статью")
+            st.markdown("#### Добавить статью расходов")
             with st.form("form_exp_cat", clear_on_submit=True):
-                ec_name = st.text_input("Название статьи *", placeholder="Например: Электроэнергия или Дрова")
+                ec_name = st.text_input("Название статьи *", placeholder="Например: Электроэнергия или Зарплата")
                 if st.form_submit_button("➕ Добавить в справочник", type="primary", use_container_width=True):
                     if ec_name.strip():
                         try:
                             supabase.table("expense_categories").insert({"name": ec_name.strip()}).execute()
-                            st.success("Статья добавлена!")
                             st.rerun()
                         except Exception:
                             st.warning("Такая статья уже есть!")
 
             if exp_cats:
                 st.divider()
-                st.markdown("#### Изменить / Удалить статью")
                 ec_map = {x["name"]: x for x in exp_cats}
-                sel_ec = st.selectbox("Выберите статью", list(ec_map.keys()))
+                sel_ec = st.selectbox("Изменить / Удалить статью", list(ec_map.keys()))
                 with st.form("form_edit_ec"):
                     upd_ec_name = st.text_input("Новое название", value=sel_ec)
                     b_ed, b_dl = st.columns(2)
@@ -103,26 +102,67 @@ def render_catalog(supabase, items, cps):
                         st.rerun()
 
         with er:
-            st.markdown("#### Список сохранённых статей расходов")
-            if not exp_cats:
-                st.info("Список статей пуст. Добавьте первую слева.")
+            st.markdown("#### Сохранённые статьи расходов")
+            if exp_cats:
+                st.dataframe(pd.DataFrame([{"№": idx + 1, "Наименование статьи": x["name"]} for idx, x in enumerate(exp_cats)]), use_container_width=True, hide_index=True)
+
+    with tab_emp:
+        emps = supabase.table("employees").select("*").order("full_name").execute().data or []
+        em_l, em_r = st.columns([1, 1.4])
+        with em_l:
+            st.markdown("#### Добавить сотрудника цеха")
+            with st.form("form_add_emp", clear_on_submit=True):
+                emp_name = st.text_input("ФИО сотрудника *", placeholder="Например: Серикбаев Азамат")
+                emp_pos = st.text_input("Должность *", placeholder="Например: Обвальщик / Мясник / Водитель")
+                emp_phone = st.text_input("Телефон", placeholder="+7 701 ...")
+                if st.form_submit_button("➕ Добавить сотрудника", type="primary", use_container_width=True):
+                    if emp_name.strip() and emp_pos.strip():
+                        supabase.table("employees").insert({
+                            "full_name": emp_name.strip(),
+                            "position": emp_pos.strip(),
+                            "phone": emp_phone.strip(),
+                            "is_active": True
+                        }).execute()
+                        st.success("Сотрудник добавлен!")
+                        st.rerun()
+                    else:
+                        st.error("Укажите ФИО и должность!")
+
+            if emps:
+                st.divider()
+                st.markdown("#### Изменить статус / данные")
+                emp_map = {f"{e['full_name']} ({e['position']})": e for e in emps}
+                sel_emp = st.selectbox("Сотрудник", list(emp_map.keys()))
+                eo = emp_map[sel_emp]
+                with st.form("form_ed_emp"):
+                    n_fn = st.text_input("ФИО", value=eo["full_name"])
+                    n_ps = st.text_input("Должность", value=eo["position"])
+                    n_ph = st.text_input("Телефон", value=eo.get("phone") or "")
+                    n_ac = st.checkbox("Работает в штате", value=bool(eo.get("is_active", True)))
+                    if st.form_submit_button("💾 Сохранить изменения", use_container_width=True):
+                        supabase.table("employees").update({
+                            "full_name": n_fn.strip(), "position": n_ps.strip(),
+                            "phone": n_ph.strip(), "is_active": n_ac
+                        }).eq("id", eo["id"]).execute()
+                        st.rerun()
+
+        with em_r:
+            st.markdown("#### Список сотрудников цеха")
+            if not emps:
+                st.info("Список сотрудников пуст. Добавьте первого слева.")
             else:
-                st.dataframe(pd.DataFrame([{"№": idx + 1, "Наименование статьи расходов": x["name"]} for idx, x in enumerate(exp_cats)]), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame([{
+                    "ФИО": e["full_name"],
+                    "Должность": e["position"],
+                    "Телефон": e.get("phone") or "—",
+                    "Статус": "✅ Работает" if e.get("is_active", True) else "⛔ Уволен"
+                } for e in emps]), use_container_width=True, hide_index=True)
 
 def render_users(supabase, roles_dict):
-    st.subheader("👥 Сотрудники и права доступа")
+    st.subheader("👥 Логины для входа в программу")
     users = supabase.table("app_users").select("*").order("created_at").execute().data or []
     u1, u2 = st.columns([1, 1.4])
     with u1:
         with st.form("form_users", clear_on_submit=True):
             fn = st.text_input("Имя / ФИО *")
             un = st.text_input("Логин *")
-            pw = st.text_input("Пароль *")
-            rl = st.selectbox("Роль *", ["accountant", "technologist", "manager", "admin"], format_func=lambda x: roles_dict[x])
-            if st.form_submit_button("💾 Сохранить", type="primary", use_container_width=True):
-                if fn.strip() and un.strip() and pw.strip():
-                    supabase.table("app_users").upsert({"username": un.strip(), "password": pw.strip(), "full_name": fn.strip(), "role": rl}, on_conflict="username").execute()
-                    st.rerun()
-    with u2:
-        if users:
-            st.dataframe(pd.DataFrame([{"Сотрудник": u["full_name"], "Логин": u["username"], "Пароль": u["password"], "Роль": roles_dict.get(u["role"], u["role"])} for u in users]), use_container_width=True, hide_index=True)
