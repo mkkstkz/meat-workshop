@@ -5,6 +5,12 @@ import json
 import zipfile
 from datetime import datetime, timedelta
 
+TABLES_ORDER = [
+    "app_roles", "app_users", "items", "counterparties",
+    "recipes", "recipe_ingredients", "batches", "movements",
+    "expense_categories", "employees", "expenses", "payroll", "audit_logs"
+]
+
 def log_action(supabase, user, section, action_text):
     try:
         supabase.table("audit_logs").insert({
@@ -17,42 +23,76 @@ def log_action(supabase, user, section, action_text):
         pass
 
 def build_backup_zip(supabase):
-    tables = [
-        "items", "counterparties", "recipes", "recipe_ingredients",
-        "batches", "movements", "expenses", "expense_categories",
-        "employees", "payroll", "app_users", "app_roles", "audit_logs"
-    ]
     buf = io.BytesIO()
     full_dump = {}
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for t in tables:
+        for t in TABLES_ORDER:
             try:
                 data = supabase.table(t).select("*").execute().data or []
             except Exception:
                 data = []
             full_dump[t] = data
             df = pd.DataFrame(data)
-            csv_bytes = df.to_csv(index=False).encode("utf-8-sig")
-            zf.writestr(f"{t}.csv", csv_bytes)
+            zf.writestr(f"{t}.csv", df.to_csv(index=False).encode("utf-8-sig"))
         zf.writestr("full_database_backup.json", json.dumps(full_dump, ensure_ascii=False, indent=2, default=str))
     buf.seek(0)
     return buf.getvalue()
 
-def render_audit(supabase):
-    st.subheader("🕵️ Журнал действий сотрудников и Резервное копирование")
+def restore_from_backup(supabase, uploaded_file):
+    raw_bytes = uploaded_file.read()
+    if uploaded_file.name.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            if "full_database_backup.json" not in zf.namelist():
+                raise ValueError("Внутри архива не найден файл full_database_backup.json!")
+            dump_data = json.loads(zf.read("full_database_backup.json").decode("utf-8"))
+    else:
+        dump_data = json.loads(raw_bytes.decode("utf-8"))
 
-    st.info("💾 Вы можете в любой момент сохранить полную копию всех таблиц, остатков и журналов на компьютер в виде ZIP-архива (внутри файлы для Excel `.csv` и полная копия `.json`).")
-    if st.button("📦 Подготовить резервную копию базы данных"):
-        with st.spinner("Собираем все таблицы из облака..."):
-            zip_data = build_backup_zip(supabase)
-            fname = f"Muzhskaya_Kuhnya_Backup_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.zip"
-            st.download_button(
-                label=f"📥 Скачать архив на ПК ({fname})",
-                data=zip_data,
-                file_name=fname,
-                mime="application/zip",
-                type="primary"
-            )
+    restored_count = 0
+    for t in TABLES_ORDER:
+        rows = dump_data.get(t) or []
+        if not rows:
+            continue
+        pk = "code" if t == "app_roles" else "id"
+        # Загружаем пакетами по 200 записей
+        for i in range(0, len(rows), 200):
+            chunk = rows[i:i+200]
+            supabase.table(t).upsert(chunk, on_conflict=pk).execute()
+            restored_count += len(chunk)
+    return restored_count
+
+def render_audit(supabase):
+    st.subheader("🕵️ Журнал действий и Резервное копирование")
+    cur_user = st.session_state.get("user") or {"full_name": "Admin", "username": "admin"}
+
+    c_b1, c_b2 = st.columns(2)
+    with c_b1:
+        st.markdown("#### 📥 Сохранить копию на ПК")
+        st.caption("Скачает ZIP-архив со всеми таблицами для Excel (`.csv`) и файлом полного восстановления (`.json`).")
+        zip_data = build_backup_zip(supabase)
+        fname = f"Muzhskaya_Kuhnya_Backup_{(datetime.utcnow() + timedelta(hours=5)).strftime('%Y-%m-%d_%H-%M')}.zip"
+        st.download_button(
+            label="📥 Скачать резервную копию (.zip)",
+            data=zip_data,
+            file_name=fname,
+            mime="application/zip",
+            use_container_width=True
+        )
+
+    with c_b2:
+        st.markdown("#### 📤 Восстановить базу из файла")
+        st.caption("Выберите ранее скачанный файл `Muzhskaya_Kuhnya_....zip` или `full_database_backup.json`.")
+        up_file = st.file_uploader("Файл резервной копии", type=["zip", "json"], label_visibility="collapsed")
+        if up_file is not None:
+            if st.button("🚀 Восстановить данные из этого файла", type="primary", use_container_width=True):
+                try:
+                    with st.spinner("Восстанавливаем таблицы в базу данных..."):
+                        cnt = restore_from_backup(supabase, up_file)
+                        log_action(supabase, cur_user, "Резервная копия", f"Выполнено восстановление из файла {up_file.name} (записей: {cnt})")
+                    st.success(f"Готово! Успешно восстановлено записей: {cnt}.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Ошибка при чтении файла: {e}")
 
     st.divider()
     st.markdown("#### История действий сотрудников")
