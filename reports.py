@@ -1,6 +1,6 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 
 def render_sales(supabase, batches, cps, user):
     fin_ok = user.get("role") in ("admin", "accountant")
@@ -57,27 +57,73 @@ def render_sales(supabase, batches, cps, user):
 
 def render_expenses(supabase, user):
     st.subheader("💸 Дополнительные расходы цеха")
-    c_form, c_list = st.columns([1, 1.5])
-    with c_form:
-        with st.form("exp_form", clear_on_submit=True):
-            e_date = st.date_input("Дата расхода", value=datetime.now().date())
-            e_cat = st.selectbox("Статья расхода *", ["Коммунальные услуги (свет, вода, газ)", "Моющие и дезсредства", "Упаковка и расходники", "Зарплата и авансы", "Аренда помещения", "Доставка / ГСМ", "Ремонт оборудования", "Прочие расходы"])
-            e_sum = st.number_input("Сумма (₸) *", min_value=1.0, step=500.0, format="%.2f")
-            e_comm = st.text_input("Комментарий *")
-            if st.form_submit_button("💾 Сохранить расход", type="primary", use_container_width=True):
-                supabase.table("expenses").insert({"expense_date": str(e_date), "category": e_cat, "amount_kzt": e_sum, "comment": e_comm.strip(), "created_by": user["full_name"]}).execute()
-                st.success(f"Расход {e_sum:,.2f} ₸ записан!")
-                st.rerun()
-    with c_list:
+    exp_cats = supabase.table("expense_categories").select("name").order("name").execute().data or []
+    cat_list = [x["name"] for x in exp_cats] if exp_cats else ["Прочие расходы"]
+
+    t_list, t_add, t_edit = st.tabs(["📋 Журнал расходов", "➕ Записать расход", "✏️ Изменить / Удалить расход"])
+
+    with t_list:
         d1, d2 = st.columns(2)
-        ef = d1.date_input("С:", value=datetime.now().date() - timedelta(days=30), key="exp_f")
-        et = d2.date_input("По:", value=datetime.now().date(), key="exp_t")
+        ef = d1.date_input("С даты:", value=datetime.now().date() - timedelta(days=30), key="exp_f")
+        et = d2.date_input("По дату:", value=datetime.now().date(), key="exp_t")
         exps = supabase.table("expenses").select("*").gte("expense_date", str(ef)).lte("expense_date", str(et)).order("expense_date", desc=True).execute().data or []
         if not exps:
-            st.info("Расходов за период нет.")
+            st.info("За выбранный период дополнительных расходов не записано.")
         else:
-            st.metric("📉 Итого доп. расходов", f"{sum(float(x['amount_kzt']) for x in exps):,.2f} ₸")
-            st.dataframe(pd.DataFrame([{"Дата": x["expense_date"], "Статья": x["category"], "Сумма (₸)": float(x["amount_kzt"]), "Комментарий": x.get("comment") or "—", "Кто записал": x.get("created_by") or "—"} for x in exps]), use_container_width=True, hide_index=True)
+            st.metric("📉 Итого доп. расходов за период", f"{sum(float(x['amount_kzt']) for x in exps):,.2f} ₸")
+            st.dataframe(pd.DataFrame([{
+                "Дата": x["expense_date"],
+                "Статья расхода": x["category"],
+                "Сумма (₸)": float(x["amount_kzt"]),
+                "Комментарий": x.get("comment") or "—",
+                "Кто записал": x.get("created_by") or "—"
+            } for x in exps]), use_container_width=True, hide_index=True)
+
+    with t_add:
+        st.caption("💡 Добавить или изменить названия статей можно во вкладке **«⚙️ Справочники -> 💸 Статьи расходов»**.")
+        with st.form("exp_form", clear_on_submit=True):
+            e_date = st.date_input("Дата расхода", value=datetime.now().date())
+            e_cat = st.selectbox("Статья расхода (из справочника) *", cat_list)
+            e_sum = st.number_input("Сумма (₸) *", min_value=1.0, step=500.0, format="%.2f")
+            e_comm = st.text_input("Комментарий / Назначение *")
+            if st.form_submit_button("💾 Сохранить расход", type="primary"):
+                supabase.table("expenses").insert({
+                    "expense_date": str(e_date), "category": e_cat,
+                    "amount_kzt": e_sum, "comment": e_comm.strip(),
+                    "created_by": user["full_name"]
+                }).execute()
+                st.success(f"Расход {e_sum:,.2f} ₸ записан в журнал!")
+                st.rerun()
+
+    with t_edit:
+        recent_exps = supabase.table("expenses").select("*").order("expense_date", desc=True).limit(100).execute().data or []
+        if not recent_exps:
+            st.info("Пока нет созданных расходов для изменения.")
+        else:
+            exp_map = {f"{x['expense_date']} | {x['category']} | {float(x['amount_kzt']):,.2f} ₸ ({x.get('comment') or 'без комм.'})": x for x in recent_exps}
+            sel_exp_lbl = st.selectbox("Выберите расход для изменения", list(exp_map.keys()))
+            eo = exp_map[sel_exp_lbl]
+
+            with st.form("edit_exp_form"):
+                cur_dt = date.fromisoformat(eo["expense_date"]) if eo.get("expense_date") else datetime.now().date()
+                new_dt = st.date_input("Дата расхода", value=cur_dt)
+                all_cats = cat_list if eo["category"] in cat_list else [eo["category"]] + cat_list
+                new_cat = st.selectbox("Статья расхода", all_cats, index=all_cats.index(eo["category"]))
+                new_sum = st.number_input("Сумма (₸)", min_value=1.0, value=float(eo["amount_kzt"]), step=500.0, format="%.2f")
+                new_comm = st.text_input("Комментарий", value=eo.get("comment") or "")
+
+                b_sv, b_dl = st.columns(2)
+                if b_sv.form_submit_button("💾 Сохранить изменения", type="primary", use_container_width=True):
+                    supabase.table("expenses").update({
+                        "expense_date": str(new_dt), "category": new_cat,
+                        "amount_kzt": new_sum, "comment": new_comm.strip()
+                    }).eq("id", eo["id"]).execute()
+                    st.success("Расход обновлён!")
+                    st.rerun()
+                if b_dl.form_submit_button("🗑️ Удалить расход", use_container_width=True):
+                    supabase.table("expenses").delete().eq("id", eo["id"]).execute()
+                    st.success("Запись расхода удалена!")
+                    st.rerun()
 
 def render_reports(supabase, batches):
     rv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "raw")
@@ -103,5 +149,3 @@ def render_reports(supabase, batches):
     r3.metric("💸 Доп. расходы", f"{texp:,.2f} ₸")
     r4.metric("📈 Чистая прибыль", f"{net_profit:,.2f} ₸")
     r5.metric("📊 Рентабельность", f"{rent:.1f} %")
-    if mres:
-        st.dataframe(pd.DataFrame([{"Дата": m["created_at"][:16].replace("T", " "), "Тип": m["movement_type"], "Товар": (m.get("items") or {}).get("name", ""), "Кол-во": float(m["quantity"]), "Цена (₸)": float(m["price_kzt"] or 0), "Сумма (₸)": round(float(m["quantity"]) * float(m["price_kzt"] or 0), 2), "Комментарий": m.get("comment") or ""} for m in mres]), use_container_width=True, hide_index=True)
