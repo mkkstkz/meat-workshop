@@ -2,6 +2,18 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta, date
 
+def parse_sale_meta(comm_str):
+    author = "—"
+    pay_method = "Наличные"
+    text = comm_str or ""
+    if text.startswith("[") and "]" in text:
+        author = text[1:text.index("]")]
+        text = text[text.index("]") + 1:].strip()
+    if text.startswith("{") and "}" in text:
+        pay_method = text[1:text.index("}")]
+        text = text[text.index("}") + 1:].strip()
+    return author, pay_method, text
+
 def render_sales(supabase, batches, cps, user):
     fin_ok = user.get("role") in ("admin", "accountant")
     t_ship, t_hist = st.tabs(["🚚 Оформить отгрузку / продажу", "📋 Журнал реализации"])
@@ -21,38 +33,75 @@ def render_sales(supabase, batches, cps, user):
                 sc = st.selectbox("Покупатель / Точка", list(cmap.keys()))
                 fbmap = {f"{b['items']['name']} | {b['batch_number']} | Ост: {b['current_quantity']} {b['items']['unit']}": b for b in sb_list}
                 sfb = st.selectbox("Партия *", list(fbmap.keys()))
+
+                pay_opt = st.radio("Способ оплаты *", ["💵 Наличные", "💳 Безналичные", "📱 QR"], horizontal=True)
+
                 c1, c2 = st.columns(2)
                 sq = c1.number_input("Количество *", min_value=0.001, step=1.0, format="%.3f")
                 sp = c2.number_input("Цена (₸) *", min_value=0.01, step=100.0, format="%.2f")
                 scm = st.text_input("Комментарий / Накладная")
+
                 if st.form_submit_button("💰 Провести отгрузку", type="primary"):
                     bo = fbmap[sfb]
                     cq = float(bo["current_quantity"])
                     if sq > cq + 0.0001:
                         st.error("Больше остатка!")
                     else:
+                        clean_pm = pay_opt.split(" ", 1)[1] if " " in pay_opt else pay_opt
+                        full_comm = f"[{user['full_name']}] {{{clean_pm}}} {scm.strip()}"
                         supabase.table("batches").update({"current_quantity": round(cq - sq, 3)}).eq("id", bo["id"]).execute()
-                        supabase.table("movements").insert({"movement_type": "sale", "item_id": bo["item_id"], "batch_id": bo["id"], "counterparty_id": cmap[sc], "quantity": sq, "price_kzt": sp, "comment": f"[{user['full_name']}] {scm}"}).execute()
-                        st.success(f"Отгружено на {sq * sp:,.2f} ₸!")
+                        supabase.table("movements").insert({
+                            "movement_type": "sale", "item_id": bo["item_id"], "batch_id": bo["id"],
+                            "counterparty_id": cmap[sc], "quantity": sq, "price_kzt": sp,
+                            "comment": full_comm
+                        }).execute()
+                        st.success(f"Отгружено на {sq * sp:,.2f} ₸ ({pay_opt})!")
 
     with t_hist:
         cd1, cd2 = st.columns(2)
         s_from = cd1.date_input("С даты:", value=datetime.now().date() - timedelta(days=30), key="sh_from")
         s_to = cd2.date_input("По дату:", value=datetime.now().date(), key="sh_to")
         sales_data = supabase.table("movements").select("*, items(name, unit), batches(batch_number, cost_price_kzt), counterparties(name)").eq("movement_type", "sale").gte("created_at", f"{s_from}T00:00:00").lte("created_at", f"{s_to}T23:59:59").order("created_at", desc=True).execute().data or []
+
         if not sales_data:
             st.info("За выбранный период отгрузок не было.")
         else:
+            tot_cash, tot_card, tot_qr = 0.0, 0.0, 0.0
             s_rows = []
             for x in sales_data:
-                comm = x.get("comment") or ""
-                author = comm.split("]")[0].replace("[", "") if comm.startswith("[") and "]" in comm else "—"
+                author, pm, clean_c = parse_sale_meta(x.get("comment"))
                 q, pr = float(x["quantity"]), float(x["price_kzt"] or 0)
+                amt = round(q * pr, 2)
+                if pm == "Безналичные":
+                    tot_card += amt
+                elif pm == "QR":
+                    tot_qr += amt
+                else:
+                    tot_cash += amt
+
                 b_info = x.get("batches") or {}
-                row = {"Дата": x["created_at"][:16].replace("T", " "), "Покупатель": (x.get("counterparties") or {}).get("name") or "Розница", "Товар": (x.get("items") or {}).get("name", ""), "Партия": b_info.get("batch_number", "—"), "Кол-во": q, "Цена (₸)": pr, "Сумма (₸)": round(q * pr, 2), "Кто отгрузил": author}
+                row = {
+                    "Дата": x["created_at"][:16].replace("T", " "),
+                    "Покупатель": (x.get("counterparties") or {}).get("name") or "Розница",
+                    "Товар": (x.get("items") or {}).get("name", ""),
+                    "Партия": b_info.get("batch_number", "—"),
+                    "Кол-во": q,
+                    "Цена (₸)": pr,
+                    "Сумма (₸)": amt,
+                    "Способ оплаты": pm,
+                    "Комментарий": clean_c or "—",
+                    "Кто отгрузил": author
+                }
                 if fin_ok:
-                    row["Прибыль (₸)"] = round((q * pr) - (q * float(b_info.get("cost_price_kzt") or 0)), 2)
+                    row["Прибыль (₸)"] = round(amt - (q * float(b_info.get("cost_price_kzt") or 0)), 2)
                 s_rows.append(row)
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("💰 Итого за период", f"{(tot_cash + tot_card + tot_qr):,.2f} ₸")
+            m2.metric("💵 Наличные", f"{tot_cash:,.2f} ₸")
+            m3.metric("💳 Безналичные", f"{tot_card:,.2f} ₸")
+            m4.metric("📱 QR", f"{tot_qr:,.2f} ₸")
+
             st.dataframe(pd.DataFrame(s_rows), use_container_width=True, hide_index=True)
 
 def render_expenses(supabase, user):
@@ -116,22 +165,3 @@ def render_expenses(supabase, user):
                     supabase.table("expenses").update({"expense_date": str(ndt), "employee_id": eopts[nemp], "category": ncat, "amount_kzt": nsum, "comment": ncomm.strip()}).eq("id", eo["id"]).execute()
                     st.rerun()
                 if b2.form_submit_button("🗑️ Удалить", use_container_width=True):
-                    supabase.table("expenses").delete().eq("id", eo["id"]).execute()
-                    st.rerun()
-
-def render_reports(supabase, batches):
-    rv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "raw")
-    fv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "finished")
-    m1, m2 = st.columns(2)
-    m1.metric("💰 Сырьё на складе", f"{rv:,.2f} ₸")
-    m2.metric("🌭 Готовая продукция на складе", f"{fv:,.2f} ₸")
-    st.divider()
-    cd1, cd2 = st.columns(2)
-    dfd = cd1.date_input("С:", value=datetime.now().date() - timedelta(days=30), key="rep_from")
-    dtd = cd2.date_input("По:", value=datetime.now().date(), key="rep_to")
-    mres = supabase.table("movements").select("*, items(name, unit), batches(cost_price_kzt)").gte("created_at", f"{dfd}T00:00:00").lte("created_at", f"{dtd}T23:59:59").order("created_at", desc=True).execute().data or []
-    exps = supabase.table("expenses").select("amount_kzt, employee_id").gte("expense_date", str(dfd)).lte("expense_date", str(dtd)).execute().data or []
-    pays = supabase.table("payroll").select("amount_kzt").gte("pay_date", str(dfd)).lte("pay_date", str(dtd)).execute().data or []
-
-    trev = sum(float(m["quantity"]) * float(m["price_kzt"] or 0) for m in mres if m["movement_type"] == "sale")
-    tcogs = sum(float(m["quantity"]) * float((m.get("batches") or {}).get("cost_price_kzt") or 0) for m in mres if m["movement_type"] == "sale")
