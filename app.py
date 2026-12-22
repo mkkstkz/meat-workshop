@@ -9,6 +9,7 @@ from operations import render_production
 from sales_tab import render_sales
 from reports import render_expenses, render_reports
 from payroll import render_payroll
+from audit_tab import log_action, render_audit
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
@@ -40,6 +41,7 @@ if st.session_state.user is None:
                 res = supabase.table("app_users").select("*").eq("username", u_login.strip()).eq("password", u_pass.strip()).execute()
                 if res.data:
                     st.session_state.user = res.data[0]
+                    log_action(supabase, res.data[0], "Вход в систему", "Выполнен вход в программу")
                     st.rerun()
                 else:
                     st.error("Неверный логин или пароль!")
@@ -51,7 +53,7 @@ r_res = supabase.table("app_roles").select("*").eq("code", role_code).execute().
 role_obj = r_res[0] if r_res else {"name": role_code, "perms": {"stock": True}}
 perms = role_obj.get("perms") or {}
 if role_code == "admin":
-    perms = {k: True for k in ["stock", "purchases", "production", "sales", "payroll", "expenses", "reports", "catalog", "users", "finance"]}
+    perms = {k: True for k in ["stock", "purchases", "production", "sales", "payroll", "expenses", "reports", "catalog", "users", "audit", "finance"]}
 
 user["role"] = "admin" if perms.get("finance") else "staff"
 fin_ok = bool(perms.get("finance"))
@@ -84,6 +86,8 @@ if perms.get("catalog"):
     nav.append("⚙️ Справочники")
 if perms.get("users"):
     nav.append("👥 Пользователи")
+if perms.get("audit"):
+    nav.append("🕵️ Журнал действий")
 
 if not nav:
     st.warning("Для вашей роли пока не открыт ни один раздел. Обратитесь к руководителю.")
@@ -109,13 +113,7 @@ if "📦 Склад" in tm:
             else:
                 rows = []
                 for b in rb:
-                    r = {
-                        "Наименование": b["items"]["name"],
-                        "Категория": b["items"]["category"],
-                        "Партия": b["batch_number"],
-                        "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
-                        "Годен до": b["expiry_date"]
-                    }
+                    r = {"Наименование": b["items"]["name"], "Категория": b["items"]["category"], "Партия": b["batch_number"], "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}", "Годен до": b["expiry_date"]}
                     if fin_ok:
                         r["Цена (₸)"] = float(b["cost_price_kzt"])
                         r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
@@ -129,13 +127,7 @@ if "📦 Склад" in tm:
             else:
                 rows = []
                 for b in fb:
-                    r = {
-                        "Продукция": b["items"]["name"],
-                        "Категория": b["items"]["category"],
-                        "Партия": b["batch_number"],
-                        "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
-                        "Годен до": b["expiry_date"]
-                    }
+                    r = {"Продукция": b["items"]["name"], "Категория": b["items"]["category"], "Партия": b["batch_number"], "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}", "Годен до": b["expiry_date"]}
                     if fin_ok:
                         r["Себестоимость (₸)"] = float(b["cost_price_kzt"])
                         r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
@@ -161,11 +153,8 @@ if "📦 Склад" in tm:
                             nq = round(cq - qw, 3) if op.startswith("Списание") else round(cq + qw, 3)
                             mt = "write_off" if op.startswith("Списание") else "return"
                             supabase.table("batches").update({"current_quantity": nq}).eq("id", bo["id"]).execute()
-                            supabase.table("movements").insert({
-                                "movement_type": mt, "item_id": bo["item_id"],
-                                "batch_id": bo["id"], "quantity": qw,
-                                "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"
-                            }).execute()
+                            supabase.table("movements").insert({"movement_type": mt, "item_id": bo["item_id"], "batch_id": bo["id"], "quantity": qw, "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"}).execute()
+                            log_action(supabase, user, "Склад", f"{op}: {bo['items']['name']} ({qw} {bo['items']['unit']}) — {cm}")
                             st.success("Готово!")
                             st.rerun()
 
@@ -200,3 +189,7 @@ if "⚙️ Справочники" in tm:
 if "👥 Пользователи" in tm:
     with tm["👥 Пользователи"]:
         render_users(supabase)
+
+if "🕵️ Журнал действий" in tm:
+    with tm["🕵️ Журнал действий"]:
+        render_audit(supabase)
