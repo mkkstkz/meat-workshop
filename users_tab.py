@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import uuid
+from audit_tab import log_action
 
 PERM_LABELS = {
     "stock": "📦 Склад (остатки и списание)",
@@ -12,10 +13,11 @@ PERM_LABELS = {
     "reports": "📊 Финансовые отчёты",
     "catalog": "⚙️ Справочники",
     "users": "👥 Управление пользователями",
+    "audit": "🕵️ Журнал действий (Аудит)",
     "finance": "💰 Видеть цены, себестоимость и прибыль (₸)"
 }
 
-def render_users(supabase):
+def render_users(supabase, current_user):
     st.subheader("👥 Сотрудники, роли и настройка прав доступа")
     users = supabase.table("app_users").select("*").order("created_at").execute().data or []
     roles = supabase.table("app_roles").select("*").order("name").execute().data or []
@@ -64,6 +66,7 @@ def render_users(supabase):
                             "full_name": fn.strip(),
                             "role": r_opts[sel_r]
                         }, on_conflict="username").execute()
+                        log_action(supabase, current_user, "Пользователи", f"Сохранён доступ для {fn.strip()} (логин: {un.strip()}, роль: {sel_r})")
                         st.success(f"Сотруднику «{fn.strip()}» назначена роль «{sel_r}»!")
                         st.rerun()
                     else:
@@ -85,6 +88,7 @@ def render_users(supabase):
                     else:
                         code = f"role_{uuid.uuid4().hex[:6]}"
                         supabase.table("app_roles").insert({"code": code, "name": r_name.strip(), "perms": new_p}).execute()
+                        log_action(supabase, current_user, "Роли", f"Создана новая роль «{r_name.strip()}»")
                         st.success(f"Роль «{r_name.strip()}» создана!")
                         st.rerun()
 
@@ -103,11 +107,13 @@ def render_users(supabase):
                     b1, b2 = st.columns(2)
                     if b1.form_submit_button("💾 Сохранить права", type="primary", use_container_width=True):
                         supabase.table("app_roles").update({"name": upd_name.strip(), "perms": upd_p}).eq("code", ro["code"]).execute()
+                        log_action(supabase, current_user, "Роли", f"Изменены права для роли «{upd_name.strip()}»")
                         st.success("Права обновлены!")
                         st.rerun()
                     if ro["code"] != "admin":
                         if b2.form_submit_button("🗑️ Удалить роль", use_container_width=True):
                             supabase.table("app_roles").delete().eq("code", ro["code"]).execute()
+                            log_action(supabase, current_user, "Роли", f"Удалена роль «{ro['name']}»")
                             st.rerun()
 
     with t_del:
@@ -115,8 +121,10 @@ def render_users(supabase):
         if not del_candidates:
             st.info("Нет дополнительных логинов для удаления.")
         else:
-            umap = {f"{u['full_name']} (логин: {u['username']})": u["id"] for u in del_candidates}
+            umap = {f"{u['full_name']} (логин: {u['username']})": u for u in del_candidates}
             sel_u = st.selectbox("Выберите логин", list(umap.keys()))
             if st.button("🗑️ Удалить логин", type="primary"):
-                supabase.table("app_users").delete().eq("id", umap[sel_u]).execute()
+                target_u = umap[sel_u]
+                supabase.table("app_users").delete().eq("id", target_u["id"]).execute()
+                log_action(supabase, current_user, "Пользователи", f"Удалён логин {target_u['username']} ({target_u['full_name']})")
                 st.rerun()
