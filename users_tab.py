@@ -17,8 +17,9 @@ PERM_LABELS = {
     "finance": "💰 Видеть цены, себестоимость и прибыль (₸)"
 }
 
-def render_users(supabase, current_user):
+def render_users(supabase, roles_dict=None):
     st.subheader("👥 Сотрудники, роли и настройка прав доступа")
+    cur_user = st.session_state.get("user") or {"full_name": "Admin", "username": "admin"}
     users = supabase.table("app_users").select("*").order("created_at").execute().data or []
     roles = supabase.table("app_roles").select("*").order("name").execute().data or []
     role_map = {r["code"]: r for r in roles}
@@ -26,7 +27,7 @@ def render_users(supabase, current_user):
     t_list, t_add, t_roles, t_del = st.tabs([
         "📋 Список доступов",
         "➕ Назначить логин и роль",
-        "🛡️ Конструктор ролей (добавить / изменить права)",
+        "🛡️ Конструктор ролей",
         "🗑️ Удалить логин"
     ])
 
@@ -43,22 +44,20 @@ def render_users(supabase, current_user):
 
     with t_add:
         if not roles:
-            st.warning("Сначала создайте хотя бы одну роль во вкладке «🛡️ Конструктор ролей».")
+            st.warning("Сначала создайте роль во вкладке «🛡️ Конструктор ролей».")
         else:
             emps = supabase.table("employees").select("full_name, position").eq("is_active", True).order("full_name").execute().data or []
-            st.caption("💡 Вы можете выбрать сотрудника из справочника или вписать имя вручную. Чтобы сменить роль или пароль — укажите существующий логин.")
-
-            sel_emp = st.selectbox("Быстрый выбор из штата цеха (необязательно)", ["-- Ввести имя вручную --"] + [f"{e['full_name']} ({e['position']})" for e in emps])
+            sel_emp = st.selectbox("Быстрый выбор из штата цеха", ["-- Ввести имя вручную --"] + [f"{e['full_name']} ({e['position']})" for e in emps])
             def_name = sel_emp.split(" (")[0] if sel_emp != "-- Ввести имя вручную --" else ""
 
             with st.form("form_users", clear_on_submit=True):
                 fn = st.text_input("Имя / ФИО сотрудника *", value=def_name)
                 un = st.text_input("Логин для входа (латиницей) *", placeholder="например: sklad1")
-                pw = st.text_input("Пароль *", placeholder="Введите пароль")
+                pw = st.text_input("Пароль *")
                 r_opts = {r["name"]: r["code"] for r in roles}
                 sel_r = st.selectbox("Присвоить роль *", list(r_opts.keys()))
 
-                if st.form_submit_button("💾 Сохранить доступ сотрудника", type="primary"):
+                if st.form_submit_button("💾 Сохранить доступ", type="primary"):
                     if fn.strip() and un.strip() and pw.strip():
                         supabase.table("app_users").upsert({
                             "username": un.strip(),
@@ -66,54 +65,42 @@ def render_users(supabase, current_user):
                             "full_name": fn.strip(),
                             "role": r_opts[sel_r]
                         }, on_conflict="username").execute()
-                        log_action(supabase, current_user, "Пользователи", f"Сохранён доступ для {fn.strip()} (логин: {un.strip()}, роль: {sel_r})")
-                        st.success(f"Сотруднику «{fn.strip()}» назначена роль «{sel_r}»!")
+                        log_action(supabase, cur_user, "Пользователи", f"Назначен доступ: {fn.strip()} (логин {un.strip()}, роль {sel_r})")
+                        st.success("Доступ сохранён!")
                         st.rerun()
-                    else:
-                        st.error("Заполните ФИО, логин и пароль!")
 
     with t_roles:
         c_new, c_edit = st.columns(2)
         with c_new:
-            st.markdown("#### ➕ Создать новую роль")
+            st.markdown("#### ➕ Новая роль")
             with st.form("new_role_form", clear_on_submit=True):
-                r_name = st.text_input("Название новой роли *", placeholder="Например: Кладовщик или Старший смены")
-                st.markdown("**Отметьте, что доступно этой роли:**")
-                new_p = {}
-                for k, lbl in PERM_LABELS.items():
-                    new_p[k] = st.checkbox(lbl, value=(k == "stock"), key=f"nr_{k}")
+                r_name = st.text_input("Название роли *", placeholder="Кладовщик / Старший смены")
+                new_p = {k: st.checkbox(lbl, value=(k == "stock"), key=f"nr_{k}") for k, lbl in PERM_LABELS.items()}
                 if st.form_submit_button("➕ Создать роль", type="primary", use_container_width=True):
-                    if not r_name.strip():
-                        st.error("Введите название роли!")
-                    else:
+                    if r_name.strip():
                         code = f"role_{uuid.uuid4().hex[:6]}"
                         supabase.table("app_roles").insert({"code": code, "name": r_name.strip(), "perms": new_p}).execute()
-                        log_action(supabase, current_user, "Роли", f"Создана новая роль «{r_name.strip()}»")
-                        st.success(f"Роль «{r_name.strip()}» создана!")
+                        log_action(supabase, cur_user, "Пользователи", f"Создана новая роль: {r_name.strip()}")
                         st.rerun()
 
         with c_edit:
-            st.markdown("#### ✏️ Изменить права существующей роли")
+            st.markdown("#### ✏️ Изменить права роли")
             if roles:
                 er_map = {r["name"]: r for r in roles}
-                sel_er = st.selectbox("Выберите роль", list(er_map.keys()))
-                ro = er_map[sel_er]
+                ro = er_map[st.selectbox("Выберите роль", list(er_map.keys()))]
                 cur_p = ro.get("perms") or {}
                 with st.form("edit_role_form"):
-                    upd_name = st.text_input("Название роли", value=ro["name"])
-                    upd_p = {}
-                    for k, lbl in PERM_LABELS.items():
-                        upd_p[k] = st.checkbox(lbl, value=bool(cur_p.get(k, False)), key=f"er_{ro['code']}_{k}")
+                    upd_name = st.text_input("Название", value=ro["name"])
+                    upd_p = {k: st.checkbox(lbl, value=bool(cur_p.get(k, False)), key=f"er_{ro['code']}_{k}") for k, lbl in PERM_LABELS.items()}
                     b1, b2 = st.columns(2)
                     if b1.form_submit_button("💾 Сохранить права", type="primary", use_container_width=True):
                         supabase.table("app_roles").update({"name": upd_name.strip(), "perms": upd_p}).eq("code", ro["code"]).execute()
-                        log_action(supabase, current_user, "Роли", f"Изменены права для роли «{upd_name.strip()}»")
-                        st.success("Права обновлены!")
+                        log_action(supabase, cur_user, "Пользователи", f"Изменены права роли: {upd_name.strip()}")
                         st.rerun()
                     if ro["code"] != "admin":
                         if b2.form_submit_button("🗑️ Удалить роль", use_container_width=True):
                             supabase.table("app_roles").delete().eq("code", ro["code"]).execute()
-                            log_action(supabase, current_user, "Роли", f"Удалена роль «{ro['name']}»")
+                            log_action(supabase, cur_user, "Пользователи", f"Удалена роль: {ro['name']}")
                             st.rerun()
 
     with t_del:
@@ -121,10 +108,10 @@ def render_users(supabase, current_user):
         if not del_candidates:
             st.info("Нет дополнительных логинов для удаления.")
         else:
-            umap = {f"{u['full_name']} (логин: {u['username']})": u for u in del_candidates}
-            sel_u = st.selectbox("Выберите логин", list(umap.keys()))
+            umap = {f"{u['full_name']} ({u['username']})": u for u in del_candidates}
+            sel_u = st.selectbox("Логин для удаления", list(umap.keys()))
             if st.button("🗑️ Удалить логин", type="primary"):
-                target_u = umap[sel_u]
-                supabase.table("app_users").delete().eq("id", target_u["id"]).execute()
-                log_action(supabase, current_user, "Пользователи", f"Удалён логин {target_u['username']} ({target_u['full_name']})")
+                uo = umap[sel_u]
+                supabase.table("app_users").delete().eq("id", uo["id"]).execute()
+                log_action(supabase, cur_user, "Пользователи", f"Удалён логин: {uo['full_name']} ({uo['username']})")
                 st.rerun()
