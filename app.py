@@ -2,7 +2,8 @@ import os
 import streamlit as st
 import pandas as pd
 from supabase import create_client
-from catalog import render_catalog, render_users
+from catalog import render_catalog
+from users_tab import render_users
 from purchases import render_purchases
 from operations import render_production
 from reports import render_sales, render_expenses, render_reports
