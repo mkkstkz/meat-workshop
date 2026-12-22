@@ -3,10 +3,11 @@ import pandas as pd
 
 def render_catalog(supabase, items, cps):
     st.subheader("⚙️ Справочники цеха")
-    tab_add, tab_edit, tab_cp = st.tabs([
+    tab_add, tab_edit, tab_cp, tab_exp = st.tabs([
         "➕ Добавить сырьё / продукцию",
         "✏️ Изменить / Удалить позицию",
-        "🤝 Поставщики и Клиенты"
+        "🤝 Поставщики и Клиенты",
+        "💸 Статьи расходов"
     ])
 
     # 1. ДОБАВЛЕНИЕ СЫРЬЯ, СПЕЦИЙ И ПРОДУКЦИИ
@@ -40,7 +41,7 @@ def render_catalog(supabase, items, cps):
                         st.rerun()
 
         with col_list:
-            st.markdown("#### Текущий справочник (используется при приходе и производстве)")
+            st.markdown("#### Текущий справочник номенклатуры")
             if not items:
                 st.info("Справочник пока пуст. Добавьте первую позицию слева.")
             else:
@@ -129,6 +130,38 @@ def render_catalog(supabase, items, cps):
                     "Телефон": c.get("phone") or "—"
                 } for c in cps]), use_container_width=True, hide_index=True)
 
+    # 4. СТАТЬИ РАСХОДОВ
+    with tab_exp:
+        exp_cats = supabase.table("expense_categories").select("*").order("name").execute().data or []
+        e_left, e_right = st.columns([1, 1.4])
+        with e_left:
+            st.markdown("#### Добавить свою статью расходов")
+            with st.form("form_exp_cat", clear_on_submit=True):
+                ec_name = st.text_input("Название статьи *", placeholder="Например: Электроэнергия цех или Дрова / Уголь")
+                if st.form_submit_button("➕ Добавить статью", type="primary", use_container_width=True):
+                    if not ec_name.strip():
+                        st.error("Введите название статьи!")
+                    else:
+                        try:
+                            supabase.table("expense_categories").insert({"name": ec_name.strip()}).execute()
+                            st.success(f"Статья «{ec_name.strip()}» добавлена!")
+                            st.rerun()
+                        except Exception:
+                            st.warning("Такая статья уже есть в справочнике!")
+
+            if exp_cats:
+                st.divider()
+                del_ec = st.selectbox("Удалить статью расходов", [x["name"] for x in exp_cats])
+                if st.button("🗑️ Удалить выбранную статью"):
+                    supabase.table("expense_categories").delete().eq("name", del_ec).execute()
+                    st.rerun()
+
+        with e_right:
+            st.markdown("#### Действующие статьи расходов")
+            if not exp_cats:
+                st.info("Список статей пуст. Добавьте первую слева.")
+            else:
+                st.dataframe(pd.DataFrame([{"Наименование статьи расходов": x["name"]} for x in exp_cats]), use_container_width=True, hide_index=True)
 
 def render_users(supabase, roles_dict):
     st.subheader("👥 Сотрудники и права доступа")
@@ -157,11 +190,3 @@ def render_users(supabase, roles_dict):
                     st.error("Заполните все поля!")
 
     with u2:
-        st.markdown("#### Действующие пользователи")
-        if users:
-            st.dataframe(pd.DataFrame([{
-                "Сотрудник": u["full_name"],
-                "Логин": u["username"],
-                "Пароль": u["password"],
-                "Роль": roles_dict.get(u["role"], u["role"])
-            } for u in users]), use_container_width=True, hide_index=True)
