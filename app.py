@@ -22,13 +22,6 @@ url = f"https://{new_id}.supabase.co"
 key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1mZ21tZm5iaW9wdnF6cGt4amVsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4NjQ2MDMsImV4cCI6MjExMzQ0MDYwM30.p9Jy02H5YkF7BsRQbVOVZph29vS0frmfecZdqXuW-48"
 supabase = create_client(url, key)
 
-ROLES = {
-    "admin": "👑 Руководитель",
-    "accountant": "📊 Бухгалтер",
-    "technologist": "👨‍🍳 Технолог",
-    "manager": "💼 Менеджер"
-}
-
 if "user" not in st.session_state:
     st.session_state.user = None
 
@@ -52,32 +45,49 @@ if st.session_state.user is None:
     st.stop()
 
 user = st.session_state.user
-role = user["role"]
-fin_ok = role in ("admin", "accountant")
+role_code = user["role"]
+r_res = supabase.table("app_roles").select("*").eq("code", role_code).execute().data
+role_obj = r_res[0] if r_res else {"name": role_code, "perms": {"stock": True}}
+perms = role_obj.get("perms") or {}
+if role_code == "admin":
+    perms = {k: True for k in ["stock", "purchases", "production", "sales", "payroll", "expenses", "reports", "catalog", "users", "finance"]}
+
+# Передаём право просмотра финансов во все модули через роль пользователя
+user["role"] = "admin" if perms.get("finance") else "staff"
+fin_ok = bool(perms.get("finance"))
 
 c_logo, c1, c2 = st.columns([0.7, 3.8, 1])
 if logo_file:
     c_logo.image(logo_file, width=85)
 c1.title("МУЖСКАЯ КУХНЯ — Учёт цеха (₸)")
-c1.caption(f"Сотрудник: **{user['full_name']}** | Роль: **{ROLES.get(role, role)}**")
+c1.caption(f"Сотрудник: **{user['full_name']}** | Роль: **{role_obj['name']}**")
 if c2.button("🚪 Выйти", use_container_width=True):
     st.session_state.user = None
     st.rerun()
 
-nav = ["📦 Склад"]
-if role in ("admin", "accountant", "technologist"):
+nav = []
+if perms.get("stock"):
+    nav.append("📦 Склад")
+if perms.get("purchases"):
     nav.append("➕ Приход сырья")
-if role in ("admin", "technologist"):
+if perms.get("production"):
     nav.append("🏭 Производство")
-if role in ("admin", "accountant", "manager"):
+if perms.get("sales"):
     nav.append("🚚 Реализация")
-if role in ("admin", "accountant"):
+if perms.get("payroll"):
     nav.append("💵 Заработная плата")
+if perms.get("expenses"):
     nav.append("💸 Доп. расходы")
+if perms.get("reports"):
     nav.append("📊 Отчёты")
-nav.append("⚙️ Справочники")
-if role == "admin":
+if perms.get("catalog"):
+    nav.append("⚙️ Справочники")
+if perms.get("users"):
     nav.append("👥 Пользователи")
+
+if not nav:
+    st.warning("Для вашей роли пока не открыт ни один раздел. Обратитесь к руководителю.")
+    st.stop()
 
 tabs = st.tabs(nav)
 tm = {name: tabs[i] for i, name in enumerate(nav)}
@@ -86,15 +96,13 @@ items = supabase.table("items").select("*").order("name").execute().data or []
 cps = supabase.table("counterparties").select("*").order("name").execute().data or []
 batches = supabase.table("batches").select("*, items(name, unit, category, type)").gt("current_quantity", 0).order("expiry_date").execute().data or []
 
-with tm["📦 Склад"]:
-    if st.button("🔄 Обновить остатки"):
-        st.rerun()
-    t1, t2, t3 = st.tabs(["🥩 Сырьё на складе", "🌭 Готовая продукция", "🗑️ Списание / Возврат"])
+if "📦 Склад" in tm:
+    with tm["📦 Склад"]:
+        if st.button("🔄 Обновить остатки"):
+            st.rerun()
+        t1, t2, t3 = st.tabs(["🥩 Сырьё на складе", "🌭 Готовая продукция", "🗑️ Списание / Возврат"])
 
-    with t1:
-        if role == "manager":
-            st.info("Скрыто для роли Менеджер.")
-        else:
+        with t1:
             rb = [b for b in batches if (b.get("items") or {}).get("type") == "raw"]
             if not rb:
                 st.info("На складе пока нет сырья.")
@@ -114,52 +122,52 @@ with tm["📦 Склад"]:
                     rows.append(r)
                 st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
-    with t2:
-        fb = [b for b in batches if (b.get("items") or {}).get("type") == "finished"]
-        if not fb:
-            st.info("На складе пока нет готовой продукции.")
-        else:
-            rows = []
-            for b in fb:
-                r = {
-                    "Продукция": b["items"]["name"],
-                    "Категория": b["items"]["category"],
-                    "Партия": b["batch_number"],
-                    "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
-                    "Годен до": b["expiry_date"]
-                }
-                if fin_ok:
-                    r["Себестоимость (₸)"] = float(b["cost_price_kzt"])
-                    r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
-                rows.append(r)
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        with t2:
+            fb = [b for b in batches if (b.get("items") or {}).get("type") == "finished"]
+            if not fb:
+                st.info("На складе пока нет готовой продукции.")
+            else:
+                rows = []
+                for b in fb:
+                    r = {
+                        "Продукция": b["items"]["name"],
+                        "Категория": b["items"]["category"],
+                        "Партия": b["batch_number"],
+                        "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
+                        "Годен до": b["expiry_date"]
+                    }
+                    if fin_ok:
+                        r["Себестоимость (₸)"] = float(b["cost_price_kzt"])
+                        r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
+                    rows.append(r)
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
-    with t3:
-        if role == "manager" or not batches:
-            st.info("Нет партий или прав для операции.")
-        else:
-            with st.form("wo_f", clear_on_submit=True):
-                op = st.selectbox("Операция", ["Списание брака / просрочки", "Возврат на склад"])
-                bo_map = {f"{b['items']['name']} | {b['batch_number']} | Ост: {b['current_quantity']} {b['items']['unit']}": b for b in batches}
-                sb = st.selectbox("Партия", list(bo_map.keys()))
-                qw = st.number_input("Количество", min_value=0.001, step=0.5, format="%.3f")
-                cm = st.text_input("Причина")
-                if st.form_submit_button("Провести", type="primary"):
-                    bo = bo_map[sb]
-                    cq = float(bo["current_quantity"])
-                    if op.startswith("Списание") and qw > cq + 0.0001:
-                        st.error("Больше остатка!")
-                    else:
-                        nq = round(cq - qw, 3) if op.startswith("Списание") else round(cq + qw, 3)
-                        mt = "write_off" if op.startswith("Списание") else "return"
-                        supabase.table("batches").update({"current_quantity": nq}).eq("id", bo["id"]).execute()
-                        supabase.table("movements").insert({
-                            "movement_type": mt, "item_id": bo["item_id"],
-                            "batch_id": bo["id"], "quantity": qw,
-                            "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"
-                        }).execute()
-                        st.success("Готово!")
-                        st.rerun()
+        with t3:
+            if not batches:
+                st.info("Нет партий для операции.")
+            else:
+                with st.form("wo_f", clear_on_submit=True):
+                    op = st.selectbox("Операция", ["Списание брака / просрочки", "Возврат на склад"])
+                    bo_map = {f"{b['items']['name']} | {b['batch_number']} | Ост: {b['current_quantity']} {b['items']['unit']}": b for b in batches}
+                    sb = st.selectbox("Партия", list(bo_map.keys()))
+                    qw = st.number_input("Количество", min_value=0.001, step=0.5, format="%.3f")
+                    cm = st.text_input("Причина")
+                    if st.form_submit_button("Провести", type="primary"):
+                        bo = bo_map[sb]
+                        cq = float(bo["current_quantity"])
+                        if op.startswith("Списание") and qw > cq + 0.0001:
+                            st.error("Больше остатка!")
+                        else:
+                            nq = round(cq - qw, 3) if op.startswith("Списание") else round(cq + qw, 3)
+                            mt = "write_off" if op.startswith("Списание") else "return"
+                            supabase.table("batches").update({"current_quantity": nq}).eq("id", bo["id"]).execute()
+                            supabase.table("movements").insert({
+                                "movement_type": mt, "item_id": bo["item_id"],
+                                "batch_id": bo["id"], "quantity": qw,
+                                "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"
+                            }).execute()
+                            st.success("Готово!")
+                            st.rerun()
 
 if "➕ Приход сырья" in tm:
     with tm["➕ Приход сырья"]:
@@ -185,9 +193,10 @@ if "📊 Отчёты" in tm:
     with tm["📊 Отчёты"]:
         render_reports(supabase, batches)
 
-with tm["⚙️ Справочники"]:
-    render_catalog(supabase, items, cps)
+if "⚙️ Справочники" in tm:
+    with tm["⚙️ Справочники"]:
+        render_catalog(supabase, items, cps)
 
 if "👥 Пользователи" in tm:
     with tm["👥 Пользователи"]:
-        render_users(supabase, ROLES)
+        render_users(supabase)
