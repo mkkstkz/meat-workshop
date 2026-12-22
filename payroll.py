@@ -3,12 +3,12 @@ import pandas as pd
 from datetime import datetime, timedelta, date
 
 def render_payroll(supabase, user):
-    st.subheader("💵 Заработная плата сотрудников цеха")
+    st.subheader("💵 Заработная плата и расчёты с сотрудниками")
     emps = supabase.table("employees").select("*").order("full_name").execute().data or []
 
     t_hist, t_add, t_edit = st.tabs([
-        "📋 Журнал зарплат и сводка",
-        "➕ Начислить / Выдать ЗП",
+        "📋 Ведомость и журнал выплат",
+        "➕ Начислить ЗП / Премию",
         "✏️ Изменить / Удалить запись"
     ])
 
@@ -16,48 +16,90 @@ def render_payroll(supabase, user):
         d1, d2 = st.columns(2)
         pf = d1.date_input("С даты:", value=datetime.now().date() - timedelta(days=30), key="pay_f")
         pt = d2.date_input("По дату:", value=datetime.now().date(), key="pay_t")
-        rows = supabase.table("payroll").select("*, employees(full_name, position)").gte("pay_date", str(pf)).lte("pay_date", str(pt)).order("pay_date", desc=True).execute().data or []
 
-        if not rows:
-            st.info("За выбранный период записей по заработной плате нет.")
+        pay_rows = supabase.table("payroll").select("*, employees(id, full_name, position)").gte("pay_date", str(pf)).lte("pay_date", str(pt)).order("pay_date", desc=True).execute().data or []
+        emp_exps = supabase.table("expenses").select("*, employees(id, full_name, position)").not_.is_("employee_id", "null").gte("expense_date", str(pf)).lte("expense_date", str(pt)).execute().data or []
+
+        if not pay_rows and not emp_exps:
+            st.info("За выбранный период начислений и персональных расходов по сотрудникам нет.")
         else:
-            tot_pay = sum(float(x["amount_kzt"]) for x in rows)
-            st.metric("💰 Итого начислено / выдано за период", f"{tot_pay:,.2f} ₸")
+            tot_accrued = sum(float(x["amount_kzt"]) for x in pay_rows)
+            tot_deduct = sum(float(x["amount_kzt"]) for x in emp_exps)
+            tot_net = tot_accrued - tot_deduct
 
+            m1, m2, m3 = st.columns(3)
+            m1.metric("💰 Начислено (ЗП / премии)", f"{tot_accrued:,.2f} ₸")
+            m2.metric("📉 Удержано / Расходы на сотр.", f"{tot_deduct:,.2f} ₸")
+            m3.metric("💵 Итого к выплате на руки", f"{tot_net:,.2f} ₸")
+
+            # Сводная ведомость по каждому сотруднику
             summary = {}
-            for x in rows:
-                ei = x.get("employees") or {}
-                fn = f"{ei.get('full_name', 'Сотрудник не указан')} ({ei.get('position', '—')})"
-                summary[fn] = summary.get(fn, 0.0) + float(x["amount_kzt"])
+            for e in emps:
+                summary[e["id"]] = {
+                    "Сотрудник": e["full_name"],
+                    "Должность": e["position"],
+                    "Начислено (₸)": 0.0,
+                    "Расходы / Авансы (₸)": 0.0
+                }
 
-            st.markdown("#### Итого по каждому сотруднику за период")
-            st.dataframe(pd.DataFrame([{"Сотрудник": k, "Сумма (₸)": round(v, 2)} for k, v in summary.items()]), use_container_width=True, hide_index=True)
+            for x in pay_rows:
+                eid = x.get("employee_id")
+                if eid:
+                    if eid not in summary:
+                        ei = x.get("employees") or {}
+                        summary[eid] = {"Сотрудник": ei.get("full_name", "—"), "Должность": ei.get("position", "—"), "Начислено (₸)": 0.0, "Расходы / Авансы (₸)": 0.0}
+                    summary[eid]["Начислено (₸)"] += float(x["amount_kzt"])
 
-            st.markdown("#### Детальный журнал выплат и начислений")
-            st.dataframe(pd.DataFrame([{
-                "Дата": x["pay_date"],
-                "Сотрудник": (x.get("employees") or {}).get("full_name", "—"),
-                "Должность": (x.get("employees") or {}).get("position", "—"),
-                "Вид выплаты": x["pay_type"],
-                "Сумма (₸)": float(x["amount_kzt"]),
-                "Комментарий": x.get("comment") or "—",
-                "Кто записал": x.get("created_by") or "—"
-            } for x in rows]), use_container_width=True, hide_index=True)
+            for x in emp_exps:
+                eid = x.get("employee_id")
+                if eid:
+                    if eid not in summary:
+                        ei = x.get("employees") or {}
+                        summary[eid] = {"Сотрудник": ei.get("full_name", "—"), "Должность": ei.get("position", "—"), "Начислено (₸)": 0.0, "Расходы / Авансы (₸)": 0.0}
+                    summary[eid]["Расходы / Авансы (₸)"] += float(x["amount_kzt"])
+
+            ved_rows = []
+            for v in summary.values():
+                if v["Начислено (₸)"] > 0 or v["Расходы / Авансы (₸)"] > 0:
+                    ved_rows.append({
+                        "Сотрудник": v["Сотрудник"],
+                        "Должность": v["Должность"],
+                        "Начислено (₸)": round(v["Начислено (₸)"], 2),
+                        "Расходы / Удержания (₸)": round(v["Расходы / Авансы (₸)"], 2),
+                        "К выплате на руки (₸)": round(v["Начислено (₸)"] - v["Расходы / Авансы (₸)"], 2)
+                    })
+
+            if ved_rows:
+                st.markdown("#### Сводная расчётная ведомость за период")
+                st.dataframe(pd.DataFrame(ved_rows), use_container_width=True, hide_index=True)
+
+            if pay_rows:
+                st.markdown("#### Журнал начислений заработной платы")
+                st.dataframe(pd.DataFrame([{
+                    "Дата": x["pay_date"],
+                    "Сотрудник": (x.get("employees") or {}).get("full_name", "—"),
+                    "Должность": (x.get("employees") or {}).get("position", "—"),
+                    "Вид начисления": x["pay_type"],
+                    "Сумма (₸)": float(x["amount_kzt"]),
+                    "Комментарий": x.get("comment") or "—",
+                    "Кто записал": x.get("created_by") or "—"
+                } for x in pay_rows]), use_container_width=True, hide_index=True)
 
     with t_add:
         active_emps = [e for e in emps if e.get("is_active", True)]
         if not active_emps:
             st.warning("Сначала добавьте сотрудников во вкладке **«⚙️ Справочники -> 🧑‍🔧 Сотрудники цеха»**.")
         else:
+            st.caption("💡 Авансы, выданная спецодежда или личные расходы сотрудника из вкладки **«💸 Доп. расходы»** автоматически вычитаются при расчёте суммы к выплате.")
             with st.form("pay_add_form", clear_on_submit=True):
-                p_date = st.date_input("Дата выплаты / начисления", value=datetime.now().date())
+                p_date = st.date_input("Дата начисления", value=datetime.now().date())
                 emp_map = {f"{e['full_name']} ({e['position']})": e["id"] for e in active_emps}
                 sel_e = st.selectbox("Сотрудник *", list(emp_map.keys()))
-                p_type = st.selectbox("Вид выплаты *", ["Заработная плата (оклад)", "Аванс", "Сдельная оплата (выработка)", "Премия", "Отпускные / Больничный"])
-                p_sum = st.number_input("Сумма (₸) *", min_value=100.0, step=1000.0, format="%.2f")
-                p_comm = st.text_input("Комментарий", placeholder="Например: ЗП за первую половину месяца")
+                p_type = st.selectbox("Вид начисления *", ["Заработная плата (оклад)", "Сдельная оплата (выработка)", "Премия", "Отпускные / Больничный"])
+                p_sum = st.number_input("Сумма начисления (₸) *", min_value=100.0, step=1000.0, format="%.2f")
+                p_comm = st.text_input("Комментарий", placeholder="Например: Оклад за декабрь")
 
-                if st.form_submit_button("💾 Сохранить выплату", type="primary"):
+                if st.form_submit_button("💾 Сохранить начисление", type="primary"):
                     supabase.table("payroll").insert({
                         "pay_date": str(p_date),
                         "employee_id": emp_map[sel_e],
@@ -66,7 +108,7 @@ def render_payroll(supabase, user):
                         "comment": p_comm.strip(),
                         "created_by": user["full_name"]
                     }).execute()
-                    st.success(f"Выплата {p_sum:,.2f} ₸ для сотрудника «{sel_e}» сохранена!")
+                    st.success(f"Начисление {p_sum:,.2f} ₸ для сотрудника «{sel_e}» сохранено!")
                     st.rerun()
 
     with t_edit:
@@ -88,8 +130,8 @@ def render_payroll(supabase, user):
                         e_idx = idx_i
                         break
                 ne = st.selectbox("Сотрудник", e_keys, index=e_idx) if e_keys else None
-                ptypes = ["Заработная плата (оклад)", "Аванс", "Сдельная оплата (выработка)", "Премия", "Отпускные / Больничный"]
-                nt = st.selectbox("Вид выплаты", ptypes, index=ptypes.index(po["pay_type"]) if po["pay_type"] in ptypes else 0)
+                ptypes = ["Заработная плата (оклад)", "Сдельная оплата (выработка)", "Премия", "Отпускные / Больничный"]
+                nt = st.selectbox("Вид начисления", ptypes, index=ptypes.index(po["pay_type"]) if po["pay_type"] in ptypes else 0)
                 ns = st.number_input("Сумма (₸)", min_value=1.0, value=float(po["amount_kzt"]), step=1000.0, format="%.2f")
                 nc = st.text_input("Комментарий", value=po.get("comment") or "")
 
