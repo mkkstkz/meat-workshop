@@ -6,7 +6,8 @@ from catalog import render_catalog
 from users_tab import render_users
 from purchases import render_purchases
 from operations import render_production
-from reports import render_sales, render_expenses, render_reports
+from sales_tab import render_sales
+from reports import render_expenses, render_reports
 from payroll import render_payroll
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
@@ -52,7 +53,6 @@ perms = role_obj.get("perms") or {}
 if role_code == "admin":
     perms = {k: True for k in ["stock", "purchases", "production", "sales", "payroll", "expenses", "reports", "catalog", "users", "finance"]}
 
-# Передаём право просмотра финансов во все модули через роль пользователя
 user["role"] = "admin" if perms.get("finance") else "staff"
 fin_ok = bool(perms.get("finance"))
 
