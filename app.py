@@ -1,6 +1,7 @@
 import os
 import streamlit as st
 import pandas as pd
+from datetime import datetime, timedelta
 from supabase import create_client
 from catalog import render_catalog
 from users_tab import render_users
@@ -9,7 +10,7 @@ from operations import render_production
 from sales_tab import render_sales
 from reports import render_expenses, render_reports
 from payroll import render_payroll
-from audit_tab import log_action, render_audit
+from audit_tab import log_action, render_audit, build_backup_zip
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
@@ -58,11 +59,27 @@ if role_code == "admin":
 user["role"] = "admin" if perms.get("finance") else "staff"
 fin_ok = bool(perms.get("finance"))
 
-c_logo, c1, c2 = st.columns([0.7, 3.8, 1])
+if role_code == "admin":
+    c_logo, c1, c_bak, c2 = st.columns([0.7, 3.1, 1.2, 0.9])
+else:
+    c_logo, c1, c2 = st.columns([0.7, 3.8, 1])
+
 if logo_file:
     c_logo.image(logo_file, width=85)
 c1.title("МУЖСКАЯ КУХНЯ — Учёт цеха (₸)")
 c1.caption(f"Сотрудник: **{user['full_name']}** | Роль: **{role_obj['name']}**")
+
+if role_code == "admin":
+    dt_kz = datetime.utcnow() + timedelta(hours=5)
+    b_name = f"Muzhskaya_Kuhnya_{dt_kz.strftime('%Y-%m-%d_%H-%M')}.zip"
+    c_bak.download_button(
+        label="📥 Бэкап базы",
+        data=build_backup_zip(supabase),
+        file_name=b_name,
+        mime="application/zip",
+        use_container_width=True
+    )
+
 if c2.button("🚪 Выйти", use_container_width=True):
     st.session_state.user = None
     st.rerun()
