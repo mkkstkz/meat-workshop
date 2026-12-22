@@ -1,5 +1,8 @@
 import streamlit as st
 import pandas as pd
+import io
+import json
+import zipfile
 from datetime import datetime, timedelta
 
 def log_action(supabase, user, section, action_text):
@@ -13,10 +16,46 @@ def log_action(supabase, user, section, action_text):
     except Exception:
         pass
 
-def render_audit(supabase):
-    st.subheader("🕵️ Журнал действий сотрудников (Аудит)")
-    st.caption("Здесь фиксируются все входы в систему, складские операции, финансовые записи и изменения в справочниках.")
+def build_backup_zip(supabase):
+    tables = [
+        "items", "counterparties", "recipes", "recipe_ingredients",
+        "batches", "movements", "expenses", "expense_categories",
+        "employees", "payroll", "app_users", "app_roles", "audit_logs"
+    ]
+    buf = io.BytesIO()
+    full_dump = {}
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for t in tables:
+            try:
+                data = supabase.table(t).select("*").execute().data or []
+            except Exception:
+                data = []
+            full_dump[t] = data
+            df = pd.DataFrame(data)
+            csv_bytes = df.to_csv(index=False).encode("utf-8-sig")
+            zf.writestr(f"{t}.csv", csv_bytes)
+        zf.writestr("full_database_backup.json", json.dumps(full_dump, ensure_ascii=False, indent=2, default=str))
+    buf.seek(0)
+    return buf.getvalue()
 
+def render_audit(supabase):
+    st.subheader("🕵️ Журнал действий сотрудников и Резервное копирование")
+
+    st.info("💾 Вы можете в любой момент сохранить полную копию всех таблиц, остатков и журналов на компьютер в виде ZIP-архива (внутри файлы для Excel `.csv` и полная копия `.json`).")
+    if st.button("📦 Подготовить резервную копию базы данных"):
+        with st.spinner("Собираем все таблицы из облака..."):
+            zip_data = build_backup_zip(supabase)
+            fname = f"Muzhskaya_Kuhnya_Backup_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.zip"
+            st.download_button(
+                label=f"📥 Скачать архив на ПК ({fname})",
+                data=zip_data,
+                file_name=fname,
+                mime="application/zip",
+                type="primary"
+            )
+
+    st.divider()
+    st.markdown("#### История действий сотрудников")
     c1, c2, c3 = st.columns([1, 1, 1.2])
     d_from = c1.date_input("С даты:", value=datetime.now().date() - timedelta(days=7), key="aud_f")
     d_to = c2.date_input("По дату:", value=datetime.now().date(), key="aud_t")
@@ -34,7 +73,6 @@ def render_audit(supabase):
             u_lbl = f"{x['user_name']} ({x['username']})"
             if sel_u != "Все сотрудники" and u_lbl != sel_u:
                 continue
-            # Переводим время сервера (UTC) в время Казахстана (UTC+5)
             dt_utc = datetime.fromisoformat(x["created_at"].replace("Z", "+00:00"))
             dt_kz = dt_utc + timedelta(hours=5)
             rows.append({
