@@ -6,6 +6,7 @@ from catalog import render_catalog, render_users
 from purchases import render_purchases
 from operations import render_production
 from reports import render_sales, render_expenses, render_reports
+from payroll import render_payroll
 
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
@@ -70,6 +71,7 @@ if role in ("admin", "technologist"):
 if role in ("admin", "accountant", "manager"):
     nav.append("🚚 Реализация")
 if role in ("admin", "accountant"):
+    nav.append("💵 Заработная плата")
     nav.append("💸 Доп. расходы")
     nav.append("📊 Отчёты")
 nav.append("⚙️ Справочники")
@@ -169,6 +171,10 @@ if "🏭 Производство" in tm:
 if "🚚 Реализация" in tm:
     with tm["🚚 Реализация"]:
         render_sales(supabase, batches, cps, user)
+
+if "💵 Заработная плата" in tm:
+    with tm["💵 Заработная плата"]:
+        render_payroll(supabase, user)
 
 if "💸 Доп. расходы" in tm:
     with tm["💸 Доп. расходы"]:
