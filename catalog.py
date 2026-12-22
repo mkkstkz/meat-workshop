@@ -74,23 +74,40 @@ def render_catalog(supabase, items, cps):
         exp_cats = supabase.table("expense_categories").select("*").order("name").execute().data or []
         el, er = st.columns([1, 1.4])
         with el:
+            st.markdown("#### Добавить новую статью")
             with st.form("form_exp_cat", clear_on_submit=True):
                 ec_name = st.text_input("Название статьи *", placeholder="Например: Электроэнергия или Дрова")
-                if st.form_submit_button("➕ Добавить статью", type="primary", use_container_width=True):
+                if st.form_submit_button("➕ Добавить в справочник", type="primary", use_container_width=True):
                     if ec_name.strip():
                         try:
                             supabase.table("expense_categories").insert({"name": ec_name.strip()}).execute()
+                            st.success("Статья добавлена!")
                             st.rerun()
                         except Exception:
-                            st.warning("Уже есть в списке!")
+                            st.warning("Такая статья уже есть!")
+
             if exp_cats:
-                del_ec = st.selectbox("Удалить статью", [x["name"] for x in exp_cats])
-                if st.button("🗑️ Удалить"):
-                    supabase.table("expense_categories").delete().eq("name", del_ec).execute()
-                    st.rerun()
+                st.divider()
+                st.markdown("#### Изменить / Удалить статью")
+                ec_map = {x["name"]: x for x in exp_cats}
+                sel_ec = st.selectbox("Выберите статью", list(ec_map.keys()))
+                with st.form("form_edit_ec"):
+                    upd_ec_name = st.text_input("Новое название", value=sel_ec)
+                    b_ed, b_dl = st.columns(2)
+                    if b_ed.form_submit_button("💾 Изменить", use_container_width=True):
+                        if upd_ec_name.strip():
+                            supabase.table("expense_categories").update({"name": upd_ec_name.strip()}).eq("id", ec_map[sel_ec]["id"]).execute()
+                            st.rerun()
+                    if b_dl.form_submit_button("🗑️ Удалить", use_container_width=True):
+                        supabase.table("expense_categories").delete().eq("id", ec_map[sel_ec]["id"]).execute()
+                        st.rerun()
+
         with er:
-            if exp_cats:
-                st.dataframe(pd.DataFrame([{"Статья расходов": x["name"]} for x in exp_cats]), use_container_width=True, hide_index=True)
+            st.markdown("#### Список сохранённых статей расходов")
+            if not exp_cats:
+                st.info("Список статей пуст. Добавьте первую слева.")
+            else:
+                st.dataframe(pd.DataFrame([{"№": idx + 1, "Наименование статьи расходов": x["name"]} for idx, x in enumerate(exp_cats)]), use_container_width=True, hide_index=True)
 
 def render_users(supabase, roles_dict):
     st.subheader("👥 Сотрудники и права доступа")
